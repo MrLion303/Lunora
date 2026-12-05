@@ -13,6 +13,8 @@ import android.os.Environment
 import android.os.StatFs
 import android.os.Bundle
 import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -1337,24 +1339,57 @@ private fun NegativeMusicApp() {
 }
 
 private fun copyPlaylistCover(context: Context, uri: Uri): String? {
-    if (uri.scheme != "content") {
-        return if (uri.scheme == "file" && File(uri.path.orEmpty()).isFile) uri.toString() else null
+    if (uri.scheme == "file") {
+        return uri.path?.let(::File)?.takeIf { it.isFile }?.absolutePath
     }
+    if (uri.scheme != "content") return null
+
+    val resolver = context.contentResolver
     val folder = File(context.filesDir, "playlist_covers")
-    if (!folder.exists() && !folder.mkdirs()) return null
-    val mimeType = runCatching { context.contentResolver.getType(uri) }.getOrNull()
-    val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) ?: "img"
-    val destination = File(folder, "cover_${UUID.randomUUID()}.$extension")
-    return try {
-        val source = context.contentResolver.openInputStream(uri) ?: return null
-        source.use { input -> destination.outputStream().use { output -> input.copyTo(output) } }
-        if (destination.length() <= 0L) {
-            destination.delete()
-            null
-        } else {
-            Uri.fromFile(destination).toString()
+    if (!folder.exists() && !folder.mkdirs()) {
+        Log.e("LunoraCover", "No se pudo crear el directorio de portadas: ${folder.absolutePath}")
+        return null
+    }
+
+    val mimeType = runCatching { resolver.getType(uri) }.getOrNull()
+    val displayName = runCatching {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
         }
-    } catch (_: Exception) {
+    }.getOrNull()
+    val nameExtension = displayName
+        ?.substringAfterLast('.', "")
+        ?.lowercase(Locale.ROOT)
+        ?.takeIf { it in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif") }
+    val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType)
+        ?.takeIf { it in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif") }
+        ?: nameExtension
+        ?: "jpg"
+    val destination = File(folder, "cover_${UUID.randomUUID()}.$extension")
+
+    return try {
+        val input = runCatching { resolver.openInputStream(uri) }.getOrNull()
+        if (input != null) {
+            input.use { source ->
+                destination.outputStream().use { output -> source.copyTo(output) }
+            }
+        } else {
+            val descriptor = resolver.openFileDescriptor(uri, "r")
+                ?: throw IllegalStateException("El proveedor no entregó un flujo ni un descriptor de lectura")
+            descriptor.use { pfd ->
+                java.io.FileInputStream(pfd.fileDescriptor).use { source ->
+                    destination.outputStream().use { output -> source.copyTo(output) }
+                }
+            }
+        }
+
+        if (!destination.isFile || destination.length() <= 0L) {
+            throw IllegalStateException("La imagen seleccionada llegó vacía")
+        }
+
+        destination.absolutePath
+    } catch (error: Exception) {
+        Log.e("LunoraCover", "No se pudo copiar la portada seleccionada ($uri)", error)
         runCatching { destination.delete() }
         null
     }
@@ -1367,7 +1402,14 @@ private fun copyPlaylistCover(context: Context, uri: Uri): String? {
     fallbackColor: Color,
     fallbackIconSize: androidx.compose.ui.unit.Dp
 ) {
-    val painter = rememberAsyncImagePainter(model = cover)
+    val imageModel: Any = remember(cover) {
+        when {
+            cover.startsWith("file://") -> Uri.parse(cover).path?.let(::File) ?: cover
+            cover.startsWith("/") -> File(cover)
+            else -> cover
+        }
+    }
+    val painter = rememberAsyncImagePainter(model = imageModel)
     Box(modifier.background(fallbackColor), contentAlignment = Alignment.Center) {
         if (painter.state is AsyncImagePainter.State.Success) {
             Image(
