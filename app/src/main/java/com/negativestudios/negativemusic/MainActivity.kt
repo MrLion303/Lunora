@@ -860,7 +860,7 @@ private fun NegativeMusicApp() {
                         }
                     }
                     item {
-                        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp, vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp, vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(9.dp)) {
                             HomeTile("Reproducir todo","Escucha tu colección",Icons.Default.PlayArrow,Modifier.weight(1f),AccentSky,dark,fg,secondary){play(songs)}
                             HomeTile(when(individualShuffleMode){1->"Aleatorio activo";2->"Aleatorio mágico";else->"Modo aleatorio"},"Descubre qué sigue",Icons.Default.Shuffle,Modifier.weight(1f),AccentPink,dark,fg,secondary){toggleIndividualShuffle(songs)}
                         }
@@ -1568,21 +1568,20 @@ private fun SwipeQueueContainer(song: Song, onQueue: () -> Unit, content: @Compo
 @Composable private fun HomeTile(title:String,sub:String,icon:androidx.compose.ui.graphics.vector.ImageVector,modifier:Modifier,accent:Color,dark:Boolean,fg:Color,secondary:Color,onClick:()->Unit){
     val tileSurface = if (dark) LunoraColors.surfaceAccentDark else LunoraColors.surfaceAccentLight
     Card(
-        modifier=modifier.heightIn(min=142.dp).clickable(onClick=onClick),
+        modifier=modifier.heightIn(min=76.dp).clickable(onClick=onClick),
         colors=CardDefaults.cardColors(containerColor=tileSurface, contentColor=fg),
-        shape=RoundedCornerShape(22.dp)
+        shape=RoundedCornerShape(18.dp),
+        border=androidx.compose.foundation.BorderStroke(1.dp, if(dark) Color.White.copy(alpha=.07f) else LunoraColors.outlineLight.copy(alpha=.8f))
     ) {
-        Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                Box(Modifier.size(44.dp).clip(RoundedCornerShape(15.dp)).background(accent.copy(alpha=.16f)),contentAlignment=Alignment.Center) {
-                    Icon(icon,null,tint=accent,modifier=Modifier.size(25.dp))
-                }
-                Spacer(Modifier.weight(1f))
-                Icon(Icons.Default.ArrowOutward,null,tint=secondary.copy(alpha=.8f),modifier=Modifier.size(17.dp))
+        Row(Modifier.fillMaxWidth().padding(horizontal=13.dp, vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(11.dp)) {
+            Box(Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(accent.copy(alpha=.16f)),contentAlignment=Alignment.Center) {
+                Icon(icon,null,tint=accent,modifier=Modifier.size(23.dp))
             }
-            Spacer(Modifier.height(2.dp))
-            Text(title,color=fg,fontWeight=FontWeight.ExtraBold,fontSize=15.sp,maxLines=2,minLines=1)
-            Text(sub,color=secondary,fontSize=11.sp,maxLines=2,minLines=1)
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                Text(title,color=fg,fontWeight=FontWeight.Bold,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Text(sub,color=secondary,fontSize=10.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
+            Icon(Icons.Default.ChevronRight,null,tint=secondary.copy(alpha=.8f),modifier=Modifier.size(19.dp))
         }
     }
 }
@@ -1821,7 +1820,6 @@ private fun SettingsPage(
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Image(painter = painterResource(R.drawable.lunora_imagotipo), contentDescription = "Imagotipo de Lunora", modifier = Modifier.fillMaxWidth().height(112.dp), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
                         Text("Versión 0.1.0 Beta", color = AccentPurple, fontWeight = FontWeight.SemiBold)
-                        Text("Tu música, en tu propio ritmo.", color = sec)
                     }
                 }
             }

@@ -1,6 +1,8 @@
 package com.negativestudios.negativemusic
 
 import android.content.Context
+import android.content.Intent
+import android.app.PendingIntent
 import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -81,7 +83,18 @@ class MusicPlaybackService : MediaSessionService() {
                 fadeInStartedAt = SystemClock.elapsedRealtime()
             }
         })
-        session = MediaSession.Builder(this, player).build()
+        val activityIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val sessionActivity = PendingIntent.getActivity(
+            this,
+            1001,
+            activityIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        session = MediaSession.Builder(this, player)
+            .setSessionActivity(sessionActivity)
+            .build()
         volumeJob = serviceScope.launch {
             while (isActive) {
                 val crossfadeMs = prefs.getInt("crossfade", 0).coerceIn(0, 12) * 1000L
