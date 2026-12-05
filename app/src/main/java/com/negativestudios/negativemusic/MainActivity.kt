@@ -407,7 +407,33 @@ private fun NegativeMusicApp() {
     fun songArtist(s: Song) = prefs.getString("song_artist_${s.uri}", null) ?: s.artist
     fun songCover(s: Song) = prefs.getString("song_cover_${s.uri}", null) ?: ""
     fun displaySong(s: Song) = s.copy(title = songTitle(s), artist = songArtist(s))
-    fun item(s: Song) = MediaItem.Builder().setMediaId(s.uri).setUri(Uri.parse(s.uri)).setMediaMetadata(MediaMetadata.Builder().setTitle(songTitle(s)).setArtist(songArtist(s)).setAlbumTitle(s.album).apply { songCover(s).takeIf { it.isNotBlank() }?.let { setArtworkUri(Uri.parse(it)) } }.build()).build()
+    fun item(s: Song): MediaItem {
+        val title = songTitle(s).ifBlank { s.title }.ifBlank { "Canción desconocida" }
+        val artist = songArtist(s).ifBlank { s.artist }.ifBlank { "Artista desconocido" }
+        val artwork = songCover(s).takeIf { it.isNotBlank() }?.let { cover ->
+            when {
+                cover.startsWith("content://") || cover.startsWith("file://") ||
+                    cover.startsWith("http://") || cover.startsWith("https://") -> Uri.parse(cover)
+                cover.startsWith("/") -> Uri.fromFile(File(cover))
+                else -> null
+            }
+        }
+        val metadata = MediaMetadata.Builder()
+            .setTitle(title)
+            .setDisplayTitle(title)
+            .setArtist(artist)
+            .setAlbumTitle(s.album)
+            .setDurationMs(s.duration.takeIf { it > 0L })
+            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+            .apply { artwork?.let(::setArtworkUri) }
+            .build()
+
+        return MediaItem.Builder()
+            .setMediaId(s.uri)
+            .setUri(Uri.parse(s.uri))
+            .setMediaMetadata(metadata)
+            .build()
+    }
 
     LaunchedEffect(playlists) {
         val snapshot = playlists
