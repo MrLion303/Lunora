@@ -1,8 +1,10 @@
 package com.negativestudios.negativemusic
 
 import android.Manifest
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -68,9 +70,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,6 +82,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -201,6 +206,17 @@ private val Gray = LunoraColors.textSecondaryDark
 data class Song(val uri: String, val title: String, val artist: String, val album: String, val duration: Long, val size: Long, val albumId: Long, val path: String = "")
 data class Playlist(val id: String, val name: String, val description: String = "", val cover: String = "", val songs: List<String> = emptyList())
 
+private fun Context.findActivity(): Activity? {
+    var current: Context = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        val next = current.baseContext
+        if (next === current) break
+        current = next
+    }
+    return current as? Activity
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -282,6 +298,7 @@ private fun NegativeMusicApp() {
     var playlistPickerSong by remember { mutableStateOf<Song?>(null) }
     var playlistDeleteTarget by remember { mutableStateOf<Playlist?>(null) }
     var showQueue by remember { mutableStateOf(false) }
+    var queueRevision by remember { mutableIntStateOf(0) }
     var showPlayer by remember { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
     var seekFeedback by remember { mutableIntStateOf(0) }
@@ -313,6 +330,17 @@ private fun NegativeMusicApp() {
     val fg = if (dark) Color.White else LunoraColors.textPrimaryLight
     val surface = if (dark) Panel else Color.White
     val secondary = if (dark) Gray else LunoraColors.textSecondaryLight
+    val activity = remember(ctx) { ctx.findActivity() }
+
+    SideEffect {
+        activity?.window?.let { window ->
+            window.navigationBarColor = surface.toArgb()
+            WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = !dark
+            if (Build.VERSION.SDK_INT >= 29) {
+                window.isNavigationBarContrastEnforced = false
+            }
+        }
+    }
 
     fun configuredOutputVolume(): Float = when (volume) { "Bajo" -> 0.55f; "Alto" -> 1f; else -> 0.8f }
 
@@ -343,6 +371,9 @@ private fun NegativeMusicApp() {
         val p = controller ?: return@DisposableEffect onDispose {}
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                queueRevision++
+            }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 now = songs.firstOrNull { it.uri == mediaItem?.localConfiguration?.uri?.toString() }
                 position = 0L; duration = p.duration.coerceAtLeast(0)
@@ -445,10 +476,9 @@ private fun NegativeMusicApp() {
     val selectedPlaylist = playlists.firstOrNull { page == "playlist:" + it.id }
     LaunchedEffect(now?.uri) { lyricsText = now?.uri?.let { prefs.getString("lyrics_$it", "") } ?: ""; lyricsExpanded=false; lyricsEditing=false }
     LaunchedEffect(toast) { if (toast.isNotBlank()) { toastOffset.snapTo(0f); delay(5000); if (toast.isNotBlank()) toast = "" } }
-    val downloadedSongs = songs.filter { song -> song.path.replace('\\', '/').lowercase(Locale.ROOT).let { p -> "/download/" in p || p.endsWith("/download") || "/downloads/" in p || p.endsWith("/downloads") } }
     val visibleSongs = when {
         page == "Favoritos" -> songs.filter { it.uri in favorites }
-        page == "Descargas" -> downloadedSongs
+        page == "Mi música" -> songs
         page.startsWith("playlist:") -> (selectedPlaylist?.songs ?: emptyList()).mapNotNull { uri -> songs.firstOrNull { it.uri == uri } }
         page == "Buscar" -> songs.filter { song -> val title = songTitle(song); val artist = songArtist(song); title.contains(search, true) || artist.contains(search, true) || song.album.contains(search, true) }
         else -> songs
@@ -576,7 +606,7 @@ private fun NegativeMusicApp() {
             showPlayer -> { showPlayer = false; playerDrag = 0f; playerDismissing = false }
             settingsSection != null -> settingsSection = null
             page.startsWith("playlist:") -> page = playlistOrigin
-            page == "Descargas" || page == "Favoritos" -> page = "Biblioteca"
+            page == "Mi música" || page == "Favoritos" -> page = "Biblioteca"
             page == "Buscar" || page == "Biblioteca" || page == "Ajustes" -> { page = "Inicio"; settingsSection = null }
             else -> { page = "Inicio"; search = "" }
         }
@@ -633,8 +663,8 @@ private fun NegativeMusicApp() {
                             Icon(if(playlistView=="list") Icons.Default.GridView else Icons.Default.ViewList, if(playlistView=="list") "Ver en galería" else "Ver en lista", tint=AccentPurple)
                         }
                         Spacer(Modifier.width(8.dp))
-                        FilledTonalButton(onClick={playlistOrigin=page;createDialog=true},colors=ButtonDefaults.filledTonalButtonColors(containerColor=AccentPurple.copy(alpha=.16f),contentColor=AccentPurple),shape=RoundedCornerShape(14.dp)){
-                            Icon(Icons.Default.Add,null);Spacer(Modifier.width(5.dp));Text("Crear")
+                        IconButton(onClick={playlistOrigin=page;createDialog=true},modifier=Modifier.size(44.dp).clip(CircleShape).background((if (dark) LunoraColors.surfaceAccentDark else LunoraColors.surfaceAccentLight))) {
+                            Icon(Icons.Default.Add,"Crear playlist",tint=AccentPurple)
                         }
                     }
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=14.dp,vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -642,7 +672,7 @@ private fun NegativeMusicApp() {
                     }
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(bottom=16.dp)) {
                         if(libraryTab=="Playlists") {
-                            item { HomeRow("Descargas","${downloadedSongs.size} canciones descargadas",Icons.Default.Download,fg,secondary,dark=dark){page="Descargas"} }
+                            item { HomeRow("Mi música","${songs.size} canciones detectadas",Icons.Default.LibraryMusic,fg,secondary,dark=dark){page="Mi música"} }
                             if(playlists.isEmpty()) {
                                 item { Text("Tus playlists aparecerán aquí cuando crees una.",Modifier.padding(22.dp),color=secondary) }
                             } else if(playlistView=="list") {
@@ -687,17 +717,17 @@ private fun NegativeMusicApp() {
                         }
                     }
                 }
-                page == "Descargas" -> Column(Modifier.fillMaxSize()) {
+                page == "Mi música" -> Column(Modifier.fillMaxSize()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
                         IconButton(onClick={page="Biblioteca"},modifier=Modifier.size(42.dp).clip(CircleShape).background((if (dark) LunoraColors.surfaceAccentDark else LunoraColors.surfaceAccentLight))){Icon(Icons.Default.ArrowBack,"Volver",tint=fg)}
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                            Text("Descargas",color=fg,fontSize=27.sp,fontWeight=FontWeight.ExtraBold)
-                            Text("${downloadedSongs.size} canciones disponibles sin conexión",color=secondary,fontSize=12.sp)
+                            Text("Mi música",color=fg,fontSize=27.sp,fontWeight=FontWeight.ExtraBold)
+                            Text("${songs.size} canciones detectadas en este dispositivo",color=secondary,fontSize=12.sp)
                         }
                         IconButton(onClick={scope.launch { loading=true; songs=withContext(Dispatchers.IO){scanMusic(ctx)}; loading=false }},modifier=Modifier.size(42.dp).clip(CircleShape).background((if (dark) LunoraColors.surfaceAccentDark else LunoraColors.surfaceAccentLight))){Icon(Icons.Default.Refresh,"Actualizar biblioteca",tint=AccentPurple)}
                     }
-                    SongRows(downloadedSongs.map(::displaySong),favorites,fg,secondary,now?.uri,dark,{songCover(it)},{play(downloadedSongs,it);showPlayer=true},{menuSong=it},{favorite(it)},{queue(it)},Modifier.weight(1f))
+                    SongRows(songs.map(::displaySong),favorites,fg,secondary,now?.uri,dark,{songCover(it)},{play(songs,it);showPlayer=true},{menuSong=it},{favorite(it)},{queue(it)},Modifier.weight(1f))
                 }
                 page.startsWith("playlist:") -> LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=14.dp)) {
                     item {
@@ -797,7 +827,7 @@ private fun NegativeMusicApp() {
                 else -> LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=16.dp)) {
                     item {
                         Column(Modifier.fillMaxWidth().padding(horizontal=20.dp, vertical=14.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                            Text("Tu música, tu mundo.",color=fg,fontSize=29.sp,fontWeight=FontWeight.ExtraBold)
+                            Text("Bienvenid@",color=fg,fontSize=29.sp,fontWeight=FontWeight.ExtraBold)
                             Text(if(loading) "Buscando música…" else "${songs.size} canciones disponibles en este dispositivo",color=secondary,fontSize=13.sp)
                         }
                     }
@@ -857,7 +887,7 @@ private fun NegativeMusicApp() {
             }
             NavigationBar(containerColor=surface,contentColor=fg) {
                 listOf(Triple("Inicio",Icons.Default.Home,"Inicio"),Triple("Buscar",Icons.Default.Search,"Buscar"),Triple("Biblioteca",Icons.Default.LibraryMusic,"Biblioteca"),Triple("Ajustes",Icons.Default.Settings,"Ajustes")).forEach { (label,icon,target) ->
-                    NavigationBarItem(selected=page==target || (target=="Biblioteca"&&(page=="Descargas"||page=="Favoritos"||page.startsWith("playlist:"))),onClick={page=target;search="";if(target=="Ajustes")settingsSection=null},icon={Icon(icon,null)},label={Text(label,fontSize=10.sp)},colors=NavigationBarItemDefaults.colors(selectedIconColor=AccentPurple,indicatorColor=AccentPurple.copy(alpha=.14f),selectedTextColor=AccentPurple,unselectedTextColor=secondary))
+                    NavigationBarItem(selected=page==target || (target=="Biblioteca"&&(page=="Mi música"||page=="Favoritos"||page.startsWith("playlist:"))),onClick={page=target;search="";if(target=="Ajustes")settingsSection=null},icon={Icon(icon,null)},label={Text(label,fontSize=10.sp)},colors=NavigationBarItemDefaults.colors(selectedIconColor=AccentPurple,indicatorColor=AccentPurple.copy(alpha=.14f),selectedTextColor=AccentPurple,unselectedTextColor=secondary))
                 }
             }
     }
@@ -882,7 +912,7 @@ private fun NegativeMusicApp() {
     if (showAddSongsDialog) {
         val currentPlaylist = playlists.firstOrNull { page == "playlist:" + it.id }
         val sourceUris = when {
-            addSongsSource == "Descargas" -> downloadedSongs.map { it.uri }.toSet()
+            addSongsSource == "Mi música" -> songs.map { it.uri }.toSet()
             addSongsSource.startsWith("Playlist:") -> playlists.firstOrNull { it.id == addSongsSource.removePrefix("Playlist:") }?.songs?.toSet() ?: emptySet()
             else -> emptySet()
         }
@@ -904,9 +934,9 @@ private fun NegativeMusicApp() {
                         Spacer(Modifier.height(8.dp))
                         LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                             item {
-                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha=.04f)).clickable{addSongsSource="Descargas"}.padding(12.dp),verticalAlignment=Alignment.CenterVertically){
-                                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(if(dark)AccentPurple.copy(alpha=.15f) else Color.Transparent),contentAlignment=Alignment.Center){Icon(Icons.Default.Download,null,tint=AccentPurple)}
-                                    Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("Descargas",color=Color.White,fontWeight=FontWeight.SemiBold);Text("${downloadedSongs.size} canciones",color=Gray,fontSize=12.sp)};Icon(Icons.Default.ChevronRight,null,tint=Gray)
+                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha=.04f)).clickable{addSongsSource="Mi música"}.padding(12.dp),verticalAlignment=Alignment.CenterVertically){
+                                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(if(dark)AccentPurple.copy(alpha=.15f) else Color.Transparent),contentAlignment=Alignment.Center){Icon(Icons.Default.LibraryMusic,null,tint=AccentPurple)}
+                                    Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("Mi música",color=Color.White,fontWeight=FontWeight.SemiBold);Text("${songs.size} canciones",color=Gray,fontSize=12.sp)};Icon(Icons.Default.ChevronRight,null,tint=Gray)
                                 }
                             }
                             items(playlists,key={it.id}) { pl ->
@@ -919,7 +949,7 @@ private fun NegativeMusicApp() {
                     } else {
                         Row(verticalAlignment=Alignment.CenterVertically) {
                             IconButton(onClick={addSongsSource=""}){Icon(Icons.Default.ArrowBack,null,tint=AccentPurple)}
-                            Text(if(addSongsSource=="Descargas") "Descargas" else playlists.firstOrNull{it.id==addSongsSource.removePrefix("Playlist:")}?.name ?: "Playlist",color=Color.White,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+                            Text(if(addSongsSource=="Mi música") "Mi música" else playlists.firstOrNull{it.id==addSongsSource.removePrefix("Playlist:")}?.name ?: "Playlist",color=Color.White,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
                             Text("${selectedSongUris.size} seleccionadas",color=Gray,fontSize=11.sp)
                         }
                         if (candidates.isEmpty()) {
@@ -1011,11 +1041,11 @@ private fun NegativeMusicApp() {
                     }
                     OutlinedTextField(value=metadataTitle,onValueChange={metadataTitle=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Título")},colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Color.White,unfocusedTextColor=Color.White,cursorColor=AccentPurple,focusedLabelColor=AccentPurple,unfocusedLabelColor=Gray))
                     OutlinedTextField(value=metadataArtist,onValueChange={metadataArtist=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Artista")},colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Color.White,unfocusedTextColor=Color.White,cursorColor=AccentPurple,focusedLabelColor=AccentPurple,unfocusedLabelColor=Gray))
-                    val coverPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null){metadataCoverLoading=true;scope.launch{val saved=withContext(Dispatchers.IO){copyPlaylistCover(ctx,uri)};if(saved!=null)metadataCover=saved else toast="No se pudo guardar la imagen seleccionada.";metadataCoverLoading=false}}}
+                    val coverPicker=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()){uri->if(uri!=null){metadataCoverLoading=true;scope.launch{val saved=withContext(Dispatchers.IO){copyPlaylistCover(ctx,uri)};if(saved!=null)metadataCover=saved else toast="No se pudo guardar la imagen seleccionada.";metadataCoverLoading=false}}}
                     if(metadataCover.isNotBlank()) {
                         PlaylistCoverImage(metadataCover,Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(14.dp)),"Portada seleccionada",LunoraColors.artworkPlaceholderDark,36.dp)
                     }
-                    OutlinedButton(onClick={coverPicker.launch(arrayOf("image/*"))},enabled=!metadataCoverLoading,modifier=Modifier.fillMaxWidth()){
+                    OutlinedButton(onClick={coverPicker.launch("image/*")},enabled=!metadataCoverLoading,modifier=Modifier.fillMaxWidth()){
                         Icon(Icons.Default.Image,null);Spacer(Modifier.width(8.dp));Text(when { metadataCoverLoading -> "Guardando portada…"; metadataCover.isBlank() -> "Elegir portada"; else -> "Cambiar portada" })
                     }
                     Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -1085,7 +1115,18 @@ private fun NegativeMusicApp() {
                     }
                     Spacer(Modifier.height(18.dp))
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                        Column(Modifier.weight(1f)){Text(songTitle(now!!),color=fg,fontSize=23.sp,fontWeight=FontWeight.ExtraBold,maxLines=2,overflow=TextOverflow.Ellipsis);Text(songArtist(now!!),color=secondary,fontSize=15.sp,maxLines=1)}
+                        Column(Modifier.weight(1f)){
+                            Text(
+                                songTitle(now!!),
+                                modifier=Modifier.fillMaxWidth().basicMarquee(iterations=Int.MAX_VALUE),
+                                color=fg,
+                                fontSize=23.sp,
+                                fontWeight=FontWeight.ExtraBold,
+                                maxLines=1,
+                                softWrap=false
+                            )
+                            Text(songArtist(now!!),color=secondary,fontSize=15.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        }
                         IconButton(onClick={favorite(now!!)} ){Icon(Icons.Default.Favorite,null,tint=if(now!!.uri in favorites)AccentPink else secondary)}
                     }
                     Spacer(Modifier.height(18.dp))
@@ -1124,17 +1165,64 @@ private fun NegativeMusicApp() {
                 }
                 val qp=controller
                 if(qp==null||qp.mediaItemCount==0) EmptyCollectionHint("La fila está vacía","Añade canciones para decidir qué escuchar después",Icons.Default.QueueMusic,secondary)
-                else LazyColumn(Modifier.fillMaxWidth().heightIn(max=520.dp).padding(bottom=20.dp),contentPadding=PaddingValues(horizontal=12.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                    items((0 until qp.mediaItemCount).toList(),key={it}){
-                        i->val mi=qp.getMediaItemAt(i);val song=songs.firstOrNull{it.uri==mi.localConfiguration?.uri?.toString()}
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if(i==qp.currentMediaItemIndex)AccentPurple.copy(alpha=.12f) else Color.Transparent).clickable{qp.seekTo(i,0);qp.play();showQueue=false}.padding(horizontal=10.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
-                            Box(Modifier.size(46.dp).clip(RoundedCornerShape(11.dp)).background((if (dark) LunoraColors.surfaceAccentDark else LunoraColors.surfaceAccentLight)),contentAlignment=Alignment.Center){Icon(if(i==qp.currentMediaItemIndex)Icons.Default.VolumeUp else Icons.Default.Album,null,tint=if(i==qp.currentMediaItemIndex)AccentPurple else secondary)}
-                            Spacer(Modifier.width(11.dp))
-                            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
-                                Text(song?.title?:mi.mediaMetadata.title?.toString().orEmpty(),color=if(i==qp.currentMediaItemIndex)AccentPurple else fg,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
-                                Text(song?.artist?:mi.mediaMetadata.artist?.toString().orEmpty(),color=secondary,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                else {
+                    val queueDensity = LocalDensity.current
+                    val queueRowHeightPx = with(queueDensity) { 72.dp.toPx() }
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max=520.dp).padding(bottom=20.dp),contentPadding=PaddingValues(horizontal=12.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                        items((0 until qp.mediaItemCount).toList(),key={index -> "${qp.getMediaItemAt(index).mediaId}#${index}"}){
+                            i ->
+                            val mi=qp.getMediaItemAt(i)
+                            val song=songs.firstOrNull{it.uri==mi.localConfiguration?.uri?.toString()}
+                            var dragOffset by remember(queueRevision,i) { mutableFloatStateOf(0f) }
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer { translationY = dragOffset }
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if(i==qp.currentMediaItemIndex)AccentPurple.copy(alpha=.12f) else Color.Transparent)
+                                    .clickable{qp.seekTo(i,0);qp.play();showQueue=false}
+                                    .padding(horizontal=10.dp,vertical=8.dp),
+                                verticalAlignment=Alignment.CenterVertically
+                            ){
+                                Box(
+                                    Modifier
+                                        .size(38.dp)
+                                        .pointerInput(qp,i,queueRevision) {
+                                            var totalDrag = 0f
+                                            detectVerticalDragGestures(
+                                                onVerticalDrag = { change, amount ->
+                                                    change.consume()
+                                                    totalDrag += amount
+                                                    val minOffset = -queueRowHeightPx * i
+                                                    val maxOffset = queueRowHeightPx * (qp.mediaItemCount - 1 - i)
+                                                    dragOffset = totalDrag.coerceIn(minOffset,maxOffset)
+                                                },
+                                                onDragEnd = {
+                                                    val moveBy = (totalDrag / queueRowHeightPx).roundToInt()
+                                                    val target = (i + moveBy).coerceIn(0,qp.mediaItemCount - 1)
+                                                    dragOffset = 0f
+                                                    if (target != i && qp.mediaItemCount > 1) {
+                                                        val movedMediaId = qp.getMediaItemAt(i).mediaId
+                                                        qp.moveMediaItem(i,target)
+                                                        manualQueueUris = manualQueueUris + movedMediaId
+                                                        queueRevision++
+                                                    }
+                                                },
+                                                onDragCancel = { dragOffset = 0f }
+                                            )
+                                        },
+                                    contentAlignment=Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.DragHandle,"Mantén pulsado y arrastra para reordenar",tint=AccentPurple,modifier=Modifier.size(25.dp))
+                                }
+                                Box(Modifier.size(46.dp).clip(RoundedCornerShape(11.dp)).background((if (dark) LunoraColors.surfaceAccentDark else LunoraColors.surfaceAccentLight)),contentAlignment=Alignment.Center){Icon(if(i==qp.currentMediaItemIndex)Icons.Default.VolumeUp else Icons.Default.Album,null,tint=if(i==qp.currentMediaItemIndex)AccentPurple else secondary)}
+                                Spacer(Modifier.width(11.dp))
+                                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                                    Text(song?.title?:mi.mediaMetadata.title?.toString().orEmpty(),color=if(i==qp.currentMediaItemIndex)AccentPurple else fg,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                    Text(song?.artist?:mi.mediaMetadata.artist?.toString().orEmpty(),color=secondary,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                }
+                                IconButton(onClick={qp.removeMediaItem(i);queueRevision++}){Icon(Icons.Default.Close,"Quitar de la fila",tint=secondary)}
                             }
-                            IconButton(onClick={qp.removeMediaItem(i)}){Icon(Icons.Default.Close,"Quitar de la fila",tint=secondary)}
                         }
                     }
                 }
@@ -1473,7 +1561,7 @@ private fun PlaylistDialog(title:String,initialName:String,initialDesc:String,in
     val scope=rememberCoroutineScope()
     var coverLoading by remember { mutableStateOf(false) }
     var coverError by remember { mutableStateOf(false) }
-    val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null){coverLoading=true;coverError=false;scope.launch{val saved=withContext(Dispatchers.IO){copyPlaylistCover(context,uri)};if(saved!=null)cover=saved else coverError=true;coverLoading=false}}}
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()){uri->if(uri!=null){coverLoading=true;coverError=false;scope.launch{val saved=withContext(Dispatchers.IO){copyPlaylistCover(context,uri)};if(saved!=null)cover=saved else coverError=true;coverLoading=false}}}
     androidx.compose.ui.window.Dialog(onDismissRequest={if(!coverLoading) onDismiss()},properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
         Surface(modifier=Modifier.fillMaxWidth(0.92f).heightIn(max=640.dp),shape=RoundedCornerShape(26.dp),color=Panel,tonalElevation=10.dp) {
             Column(Modifier.padding(22.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
@@ -1494,7 +1582,7 @@ private fun PlaylistDialog(title:String,initialName:String,initialDesc:String,in
                 }
                 OutlinedTextField(value=name,onValueChange={name=it},modifier=Modifier.fillMaxWidth(),label={Text("Nombre de la playlist")},placeholder={Text("Por ejemplo: Favoritas de noche")},singleLine=true,shape=RoundedCornerShape(14.dp),leadingIcon={Icon(Icons.Default.Edit,null)},colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Color.White,unfocusedTextColor=Color.White,focusedContainerColor=LunoraColors.inputSurfaceDark,unfocusedContainerColor=LunoraColors.inputSurfaceDark,focusedBorderColor=AccentPurple,unfocusedBorderColor=Gray.copy(alpha=.5f),focusedLabelColor=AccentPurple,unfocusedLabelColor=Gray,cursorColor=AccentPurple))
                 OutlinedTextField(value=desc,onValueChange={desc=it},modifier=Modifier.fillMaxWidth(),label={Text("Descripción (opcional)")},placeholder={Text("¿Qué canciones reúne?")},minLines=2,maxLines=3,shape=RoundedCornerShape(14.dp),colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Color.White,unfocusedTextColor=Color.White,focusedContainerColor=LunoraColors.inputSurfaceDark,unfocusedContainerColor=LunoraColors.inputSurfaceDark,focusedBorderColor=AccentPurple,unfocusedBorderColor=Gray.copy(alpha=.5f),focusedLabelColor=AccentPurple,unfocusedLabelColor=Gray,cursorColor=AccentPurple))
-                OutlinedButton(onClick={picker.launch(arrayOf("image/*"))},enabled=!coverLoading,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp)) {
+                OutlinedButton(onClick={picker.launch("image/*")},enabled=!coverLoading,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp)) {
                     Icon(Icons.Default.Image,null);Spacer(Modifier.width(8.dp));Text(when { coverLoading -> "Guardando portada…"; cover.isBlank() -> "Elegir imagen de portada"; else -> "Cambiar imagen de portada" })
                 }
                 if (coverError) Text("No se pudo guardar la imagen seleccionada.", color=AccentPink, fontSize=12.sp)
