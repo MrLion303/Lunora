@@ -42,21 +42,50 @@ class LoudnessNormalizationProcessor(initiallyEnabled: Boolean) : BaseAudioProce
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
-        val output = replaceOutputBuffer(inputBuffer.remaining())
+        val inputStartPosition = inputBuffer.position()
+        val bytes = inputBuffer.remaining()
+
+        // BaseAudioProcessor reuses its output buffer. Keep an independent input view
+        // because the pipeline may pass that same buffer back as the next input.
+        val inputSnapshot = inputBuffer.duplicate().order(inputBuffer.order())
+        val output = replaceOutputBuffer(bytes)
         output.order(inputBuffer.order())
 
+        val inputAliasesOutput = inputBuffer === output
+        val sourceBuffer = if (inputAliasesOutput) inputSnapshot else inputBuffer
+
         if (!enabled) {
-            output.put(inputBuffer)
+            copyInputToOutput(inputBuffer, inputSnapshot, output, inputStartPosition, bytes)
             output.flip()
             return
         }
 
         when (encoding) {
-            C.ENCODING_PCM_16BIT -> processPcm16(inputBuffer, output)
-            C.ENCODING_PCM_FLOAT -> processFloat(inputBuffer, output)
-            else -> output.put(inputBuffer)
+            C.ENCODING_PCM_16BIT -> processPcm16(sourceBuffer, output)
+            C.ENCODING_PCM_FLOAT -> processFloat(sourceBuffer, output)
+            else -> copyInputToOutput(inputBuffer, inputSnapshot, output, inputStartPosition, bytes)
         }
         output.flip()
+    }
+
+    private fun copyInputToOutput(
+        inputBuffer: ByteBuffer,
+        inputSnapshot: ByteBuffer,
+        output: ByteBuffer,
+        inputStartPosition: Int,
+        byteCount: Int
+    ) {
+        if (inputBuffer === output) {
+            // The bytes are already in this buffer. Avoid ByteBuffer.put(buffer, buffer).
+            if (inputStartPosition > 0) {
+                for (index in 0 until byteCount) {
+                    output.put(index, inputSnapshot.get(inputStartPosition + index))
+                }
+            }
+            output.position(byteCount)
+        } else {
+            output.put(inputBuffer)
+        }
     }
 
     private fun processPcm16(input: ByteBuffer, output: ByteBuffer) {
