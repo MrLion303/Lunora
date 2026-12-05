@@ -639,7 +639,7 @@ private fun NegativeMusicApp() {
             else -> { page = "Inicio"; search = "" }
         }
     }
-    MaterialTheme(colorScheme = if (dark) darkColorScheme(primary=AccentPurple, secondary=AccentSky, background=bg, surface=surface) else lightColorScheme(primary=AccentPurple, secondary=AccentSky, secondaryContainer=LunoraColors.secondaryContainerLight, onSecondaryContainer=LunoraColors.onSecondaryContainerLight, surfaceVariant=LunoraColors.surfaceVariantLight, background=bg, surface=surface), typography = if (Locale.getDefault().language == "ja") ZenMaruGothicTypography else QuicksandTypography) {
+    MaterialTheme(colorScheme = if (dark) darkColorScheme(primary=AccentPurple, secondary=AccentSky, background=bg, surface=surface) else lightColorScheme(primary=AccentPurple, onPrimary=Color.White, secondary=AccentSky, onSecondary=Color(0xFF173344), secondaryContainer=LunoraColors.secondaryContainerLight, onSecondaryContainer=LunoraColors.onSecondaryContainerLight, background=bg, onBackground=LunoraColors.textPrimaryLight, surface=surface, onSurface=LunoraColors.textPrimaryLight, surfaceVariant=LunoraColors.surfaceVariantLight, onSurfaceVariant=LunoraColors.textSecondaryLight, outline=LunoraColors.outlineLight, outlineVariant=LunoraColors.outlineVariantLight), typography = if (Locale.getDefault().language == "ja") ZenMaruGothicTypography else QuicksandTypography) {
         Column(Modifier.fillMaxSize().background(bg).statusBarsPadding()) {
             if (!page.startsWith("playlist:")) Row(Modifier.fillMaxWidth().padding(horizontal=18.dp, vertical=12.dp), verticalAlignment=Alignment.CenterVertically) {
                 Image(
