@@ -44,6 +44,23 @@ jobs:
         with:
           path: ~/.android/debug.keystore
           key: lunora-android-debug-keystore-v1
+      - name: Ensure stable Android debug signing key exists
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -s "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          test -s "$HOME/.android/debug.keystore"
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey
 
       - name: Preparar fuentes de la aplicación
         shell: bash
@@ -65,6 +82,19 @@ jobs:
           cp branding/lunoramenutitle.png app/src/main/res/drawable-nodpi/lunora_menu_title.png
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
+      - name: Verify APK signing certificate
+        shell: bash
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          EXPECTED="$(keytool -exportcert -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | sha256sum | awk '{print $1}')"
+          ACTUAL="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK" | awk -F': ' '/Signer #1 certificate SHA-256 digest/ {gsub(":", "", $2); print tolower($2)}')"
+          if [ -z "$ACTUAL" ] || [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "APK signing certificate does not match the persistent Android debug key."
+            echo "Expected: $EXPECTED"
+            echo "Actual: $ACTUAL"
+            exit 1
+          fi
+          echo "APK signing certificate verified: $ACTUAL"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
